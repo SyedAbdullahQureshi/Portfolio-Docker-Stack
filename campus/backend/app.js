@@ -16,6 +16,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export function createApp() {
   const app = express();
+  // Only enable when the sole external ingress is the trusted TLS gateway.
+  if (process.env.TRUST_SINGLE_PROXY === '1') app.set('trust proxy', 1);
 
   app.get('/readyz', async (_req, res) => {
     res.set('Cache-Control', 'no-store');

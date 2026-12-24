@@ -1,0 +1,10 @@
+.git
+**/.env*
+**/node_modules
+**/__pycache__
+**/uploads
+**/instance
+**/*.db*
+**/*.pkl
+**/*.key
+**/*.pem
