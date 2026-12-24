@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-: "${ACCESS_HASH_B64:?}" "${RAILWAY_PUBLIC_DOMAIN:?}"
+: "${RAILWAY_PUBLIC_DOMAIN:?}"
 test -d /state
 umask 077
 install -d -m 700 -o mysql /state/mysql /run/mysqld
@@ -11,9 +11,6 @@ for key in database session signing; do
     python -c 'import secrets; print(secrets.token_hex(32))' > "/state/$key"
   fi
 done
-printf 'portfolio:' >/run/access
-echo "$ACCESS_HASH_B64" | base64 -d >>/run/access
-chown www-data /run/access
 unset ACCESS_HASH_B64
 umask 022
 if [[ ! -d /state/mysql/mysql ]]; then

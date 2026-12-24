@@ -553,6 +553,12 @@ NAV_HTML = """
 # ROUTES - LANDING PAGES
 # ============================================================================
 
+def account_log_path() -> Path:
+    """Keep dashboard and exports scoped to the signed-in account."""
+    key = hashlib.sha256(session["user"].encode("utf-8")).hexdigest()
+    return user_db.parent / "accounts" / (key + ".sqlite3")
+
+
 def process_request_payload() -> Dict[str, Any]:
     """Process incoming request through detection pipeline."""
     payload = g.get("request_payload")
@@ -569,7 +575,8 @@ def process_request_payload() -> Dict[str, Any]:
     detection = engine.detect(features)
     report = classify_threat(patterns, detection, payload.get("ip"), payload.get("timestamp"))
 
-    log_threat(report)
+    if session.get("user"):
+        log_threat(report, db_path=account_log_path())
 
     return {
         "is_attack": detection["is_attack"],
@@ -1266,7 +1273,7 @@ def dashboard():
 
     bg_image_url = "https://i.ibb.co/DHjTWQc6/Screenshot-2026-05-16-135248.png"
 
-    rows = get_recent_threats(100)
+    rows = get_recent_threats(100, db_path=account_log_path())
     total = len(rows)
     blocked = sum(1 for r in rows if r["action"] == "BLOCK")
     alerts = sum(1 for r in rows if r["action"] == "ALERT")
@@ -1362,7 +1369,7 @@ def export_csv_route():
     if not session.get("user"):
         return redirect("/login")
 
-    records = get_recent_threats(limit=10_000_000)
+    records = get_recent_threats(limit=5000, db_path=account_log_path())
     output = io.StringIO()
     writer = csv.DictWriter(
         output,
@@ -1386,7 +1393,7 @@ def export_pdf_route():
     if not session.get("user"):
         return redirect("/login")
 
-    threats = get_recent_threats(limit=10_000_000)
+    threats = get_recent_threats(limit=5000, db_path=account_log_path())
     attack_only = [t for t in threats if t["attack_type"] != "CLEAN"]
     summary = {
         "total_attacks": len(attack_only),
