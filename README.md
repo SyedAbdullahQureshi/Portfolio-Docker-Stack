@@ -86,3 +86,9 @@ use PostgreSQL. This initializes an empty database and does not import
 existing MySQL or SQLite records. Check /monitor for service status.
 The first check after idle can take several seconds. Render may sleep after
 15 minutes and both providers enforce free usage limits.
+
+For automatic releases, connect the Blueprint on the `deploy/render` branch
+and supply DATABASE_URL privately when prompted. The Blueprint generates the
+two signing keys. Once provisioned, commits to this branch trigger a build.
+Changes on main need to be merged into deploy/render first. The YAML file
+alone does not activate hosting. Stop if the provider requests a card.
