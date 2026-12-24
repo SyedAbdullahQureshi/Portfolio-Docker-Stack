@@ -17,7 +17,7 @@ for (const p of [
 }
 
 const PORT = Number(process.env.PORT || 4000);
-const HOST = '0.0.0.0'; // bind all interfaces so the preview/proxy can reach it
+const HOST = process.env.IP || process.env.HOST || '0.0.0.0';
 
 const app = createApp();
 const httpServer = http.createServer(app);
