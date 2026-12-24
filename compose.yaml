@@ -1,0 +1,92 @@
+name: portfolio-local
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: "5m", max-file: "3"}
+services:
+  db:
+    <<: *common
+    build: ./db
+    image: portfolio-db:local
+    environment:
+      MYSQL_DATABASE: campus_connect
+      MYSQL_USER: campus
+      MYSQL_PASSWORD: ${CAMPUS_DB:?run python init.py}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT:?run python init.py}
+    volumes:
+      - mysqlstore:/var/lib/mysql
+      - publickey:/public
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /public/mysql.pem && MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -ucampus campus_connect -e 'SELECT 1 FROM users LIMIT 1'"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 45s
+  campus:
+    <<: *common
+    image: portfolio-campus:local
+    build: ./campus
+    depends_on:
+      db: {condition: service_healthy}
+    ports: ["127.0.0.1:14000:4000"]
+    environment:
+      NODE_ENV: local
+      SESSION_SECRET: ${CAMPUS_SESSION:?run python init.py}
+      DB_HOST: db
+      DB_NAME: campus_connect
+      DB_USER: campus
+      DB_PASSWORD: ${CAMPUS_DB:?run python init.py}
+      DB_PUBLIC_KEY: /public/mysql.pem
+      CORS_ORIGINS: http://127.0.0.1:14000,http://localhost:14000
+    volumes:
+      - publickey:/public:ro
+      - uploads:/app/backend/uploads
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:4000/readyz').then(r=>process.exit(r.ok?0:1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+  query:
+    <<: *common
+    build: ./query
+    image: portfolio-query:local
+    ports: ["127.0.0.1:15000:5000"]
+    environment:
+      QUERYGUARD_SECRET_KEY: ${QUERY_SIGNING:?run python init.py}
+    volumes: ["reports:/state"]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request as u; u.urlopen('http://127.0.0.1:5000/readyz',timeout=4)"]
+      interval: 15s
+      timeout: 6s
+      retries: 3
+      start_period: 45s
+  firewall:
+    <<: *common
+    build: ./firewall
+    image: portfolio-firewall:local
+    ports: ["127.0.0.1:17860:7860"]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request as u; u.urlopen('http://127.0.0.1:7860/',timeout=4)"]
+      interval: 15s
+      timeout: 6s
+      retries: 3
+      start_period: 45s
+  monitor:
+    <<: *common
+    build: ./monitor
+    image: portfolio-monitor:local
+    environment:
+      NO_PROXY: campus,query,firewall,localhost,127.0.0.1
+      no_proxy: campus,query,firewall,localhost,127.0.0.1
+    ports: ["127.0.0.1:18080:8080"]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request as u; u.urlopen('http://127.0.0.1:8080/status',timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+volumes:
+  publickey:
+  mysqlstore:
+  uploads:
+  reports:

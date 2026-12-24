@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard — Campus Connect</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div id="shell"></div>
+  <script src="/js/app.js"></script>
+  <script>
+    CC.requireAuth(async (user) => {
+      const content = CC.initShell({ title: 'Dashboard', active: '/dashboard.html', user });
+      content.innerHTML = `
+        <div class="loading"><span class="spinner"></span> Loading your dashboard...</div>`;
+
+      try {
+        const [announcementsRes, eventsRes, materialsRes, notifRes, convRes, profileRes] = await Promise.all([
+          CC.api('/announcements'),
+          CC.api('/events?upcoming=true'),
+          CC.api('/materials'),
+          CC.api('/notifications'),
+          CC.api('/messages/conversations'),
+          CC.api('/profile'),
+        ]);
+
+        const announcements = (announcementsRes.announcements || []).slice(0, 4);
+        const events = (eventsRes.events || []).slice(0, 3);
+        const materials = (materialsRes.materials || []).slice(0, 3);
+        const notifications = (notifRes.notifications || []).slice(0, 5);
+        const conversations = (convRes.conversations || []).slice(0, 4);
+        const profile = profileRes.profile || {};
+
+        content.innerHTML = `
+          <div class="card mb-2" style="background:linear-gradient(135deg,var(--blue-800),var(--blue-600));color:#fff;border:none">
+            <h1 style="margin:0 0 6px;font-size:24px">Welcome back, ${CC.escapeHtml(user.full_name)} 👋</h1>
+            <p style="margin:0;opacity:.92">
+              ${CC.escapeHtml(user.role === 'faculty' ? 'Faculty' : 'Student')} · ${CC.escapeHtml(user.email)}
+              ${profile.department_name ? ' · ' + CC.escapeHtml(profile.department_name) : ''}
+            </p>
+          </div>
+
+          <div class="grid grid-4 mb-2">
+            <div class="stat"><div class="stat-icon">📢</div><div class="stat-label">Announcements</div><div class="stat-value">${announcementsRes.announcements?.length || 0}</div></div>
+            <div class="stat"><div class="stat-icon">📅</div><div class="stat-label">Upcoming Events</div><div class="stat-value">${events.length}</div></div>
+            <div class="stat"><div class="stat-icon">📚</div><div class="stat-label">Study Materials</div><div class="stat-value">${materialsRes.materials?.length || 0}</div></div>
+            <div class="stat"><div class="stat-icon">🔔</div><div class="stat-label">Unread Notifs</div><div class="stat-value">${notifRes.unreadCount || 0}</div></div>
+          </div>
+
+          <div class="grid grid-2 mb-2">
+            <div class="card">
+              <div class="card-header"><h3>Recent Announcements</h3><a href="/announcements.html" class="btn btn-ghost btn-sm">View all</a></div>
+              ${announcements.length ? announcements.map((a) => `
+                <a href="/announcements.html" class="list-item" style="display:block;text-decoration:none;color:inherit">
+                  <div class="item-title">${a.is_pinned ? '<span class="pin-badge">📌 </span>' : ''}${CC.escapeHtml(a.title)}</div>
+                  <div class="item-meta"><span class="badge badge-blue">${CC.escapeHtml(a.category)}</span><span>${CC.escapeHtml(a.author_name)}</span><span>${CC.formatRelative(a.created_at)}</span></div>
+                </a>`).join('') : '<div class="empty"><div class="emoji">📭</div>No announcements yet.</div>'}
+            </div>
+
+            <div class="card">
+              <div class="card-header"><h3>Upcoming Events</h3><a href="/events.html" class="btn btn-ghost btn-sm">View all</a></div>
+              ${events.length ? events.map((ev) => `
+                <a href="/events.html" class="list-item" style="display:block;text-decoration:none;color:inherit">
+                  <div class="item-title">${CC.escapeHtml(ev.title)}</div>
+                  <div class="item-meta"><span class="badge badge-green">${CC.escapeHtml(ev.category)}</span><span>🕒 ${CC.formatDate(ev.event_date)}</span><span>📍 ${CC.escapeHtml(ev.location || 'TBA')}</span></div>
+                </a>`).join('') : '<div class="empty"><div class="emoji">🗓️</div>No upcoming events.</div>'}
+            </div>
+          </div>
+
+          <div class="grid grid-2">
+            <div class="card">
+              <div class="card-header"><h3>Recent Messages</h3><a href="/messages.html" class="btn btn-ghost btn-sm">Open chat</a></div>
+              ${conversations.length ? conversations.map((c) => `
+                <a href="/messages.html" class="chat-conv" style="display:block">
+                  <div class="item-title">${CC.escapeHtml(c.peer_name)}</div>
+                  <div class="meta">${CC.escapeHtml(c.last_message || 'No messages yet')} · ${CC.formatRelative(c.last_message_at)}</div>
+                </a>`).join('') : '<div class="empty"><div class="emoji">✉️</div>No conversations yet.</div>'}
+            </div>
+
+            <div class="card">
+              <div class="card-header"><h3>Latest Study Materials</h3><a href="/resources.html" class="btn btn-ghost btn-sm">Browse</a></div>
+              ${materials.length ? materials.map((m) => `
+                <a href="/resources.html" class="list-item" style="display:block;text-decoration:none;color:inherit">
+                  <div class="item-title">📄 ${CC.escapeHtml(m.title)}</div>
+                  <div class="item-meta"><span class="badge badge-blue">${CC.escapeHtml(m.subject)}</span><span>${CC.escapeHtml(m.uploader_name)}</span></div>
+                </a>`).join('') : '<div class="empty"><div class="emoji">📚</div>No materials yet.</div>'}
+            </div>
+          </div>
+        `;
+      } catch (err) {
+        content.innerHTML = `<div class="alert alert-error">Failed to load dashboard: ${CC.escapeHtml(err.message)}</div>`;
+      }
+    });
+  </script>
+</body>
+</html>

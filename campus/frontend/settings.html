@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Settings — Campus Connect</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div id="shell"></div>
+  <script src="/js/app.js"></script>
+  <script>
+    CC.requireAuth(async (user) => {
+      const content = CC.initShell({ title: 'Settings', active: '/settings.html', user });
+
+      content.innerHTML = `
+        <div class="grid grid-2">
+          <div class="card">
+            <h2 style="margin-top:0">Account</h2>
+            <p class="muted">Signed in as <strong>${CC.escapeHtml(user.email)}</strong></p>
+            <p class="muted">Role: <span class="badge badge-blue">${CC.escapeHtml(user.role)}</span></p>
+            <div class="item-actions">
+              <button class="btn btn-danger" id="logoutBtn">Log Out</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 style="margin-top:0">Change Password</h2>
+            <form id="pwForm">
+              <div class="field"><label>Current Password</label><input class="input" type="password" id="curPw" autocomplete="current-password" /></div>
+              <div class="field"><label>New Password</label><input class="input" type="password" id="newPw" autocomplete="new-password" /><div class="hint">At least 8 characters, with a letter and a number.</div></div>
+              <div class="field"><label>Confirm New Password</label><input class="input" type="password" id="confirmPw" autocomplete="new-password" /></div>
+              <button type="submit" class="btn btn-primary" id="pwBtn">Update Password</button>
+            </form>
+            <div id="pwAlert"></div>
+          </div>
+
+          <div class="card">
+            <h2 style="margin-top:0">Reset Password</h2>
+            <p class="muted">Request a password reset link if you cannot log in or want to set a new password via email.</p>
+            <div class="chat-compose">
+              <input class="input" id="resetEmail" placeholder="Your account email" value="${CC.escapeHtml(user.email)}" />
+              <button class="btn btn-secondary" id="resetBtn">Request Reset</button>
+            </div>
+            <div id="resetAlert"></div>
+          </div>
+        </div>
+      `;
+
+      function alertBox(id) { return document.getElementById(id); }
+      function show(id, msg, type) { alertBox(id).innerHTML = `<div class="alert alert-${type} mt-1">${CC.escapeHtml(msg)}</div>`; }
+
+      document.getElementById('logoutBtn').addEventListener('click', CC.logout);
+
+      // Change password: verify current password server-side, then update.
+      document.getElementById('pwForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const cur = document.getElementById('curPw').value;
+        const newPw = document.getElementById('newPw').value;
+        const confirmPw = document.getElementById('confirmPw').value;
+        if (newPw !== confirmPw) return show('pwAlert', 'New passwords do not match.', 'error');
+        if (newPw.length < 8) return show('pwAlert', 'Password must be at least 8 characters.', 'error');
+        const btn = document.getElementById('pwBtn'); btn.disabled = true; btn.textContent = 'Updating...';
+        try {
+          const res = await CC.api('/auth/change-password', { method: 'POST', body: { currentPassword: cur, newPassword: newPw } });
+          show('pwAlert', res.message, 'success');
+          CC.toast('Password changed.', 'success');
+          document.getElementById('pwForm').reset();
+        } catch (err) {
+          show('pwAlert', err.message, 'error');
+        }
+        btn.disabled = false; btn.textContent = 'Update Password';
+      });
+
+      document.getElementById('resetBtn').addEventListener('click', async () => {
+        const email = document.getElementById('resetEmail').value.trim();
+        try {
+          const res = await CC.api('/auth/request-reset', { method: 'POST', body: { email } });
+          show('resetAlert', res.message + (res.devResetToken ? ' Dev token: ' + res.devResetToken : ''), 'success');
+        } catch (err) { show('resetAlert', err.message, 'error'); }
+      });
+    });
+  </script>
+</body>
+</html>

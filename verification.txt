@@ -1,0 +1,27 @@
+Monitor 200 {'Campus Connect': True, 'QueryGuard': True, 'Firewall Analyzer': True}
+GET 14000 / 200
+GET 15000 / 200
+GET 17860 / 200
+GET 18080 / 200
+GET 14000 /api/auth/session 401
+POST 14000 /api/auth/login 403
+GET 15000 /dashboard 302
+GET 15000 /export/csv 302
+GET 15000 /export/pdf 302
+ Container portfolio-local-campus-1  Stopping
+ Container portfolio-local-campus-1  Stopped
+Monitor 503 {'Campus Connect': False, 'QueryGuard': True, 'Firewall Analyzer': True}
+ Container portfolio-local-db-1  Waiting
+ Container portfolio-local-db-1  Healthy
+ Container portfolio-local-campus-1  Starting
+ Container portfolio-local-campus-1  Started
+Monitor 200 {'Campus Connect': True, 'QueryGuard': True, 'Firewall Analyzer': True}
+Recovery recorded
+
+Monitor events in chronological order
+2026-12-24T10:48:24+00:00 Campus Connect UP
+2026-12-24T10:48:24+00:00 QueryGuard UP
+2026-12-24T10:48:24+00:00 Firewall Analyzer UP
+2026-12-24T10:48:29+00:00 Campus Connect DOWN
+2026-12-24T10:48:35+00:00 Campus Connect UP
+Firewall sample CSV validated, 28 findings.

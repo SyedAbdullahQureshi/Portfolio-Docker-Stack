@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Announcements — Campus Connect</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div id="shell"></div>
+  <script src="/js/app.js"></script>
+  <script>
+    CC.requireAuth(async (user) => {
+      const canCreate = ['faculty', 'admin'].includes(user.role);
+      const content = CC.initShell({ title: 'Announcements', active: '/announcements.html', user });
+
+      let announcements = [];
+      let editingId = null;
+
+      content.innerHTML = `
+        <div class="card mb-2">
+          <div class="flex gap-2 items-center flex-wrap">
+            <input class="input" id="search" placeholder="Search announcements..." style="flex:1;min-width:200px" />
+            <select class="select" id="categoryFilter" style="max-width:200px">
+              <option value="">All categories</option>
+              <option>Academic</option><option>Examination</option><option>Events</option>
+              <option>Administration</option><option>General Notices</option>
+            </select>
+            ${canCreate ? '<button class="btn btn-primary" id="newBtn">+ New Announcement</button>' : ''}
+          </div>
+        </div>
+        <div id="list"><div class="loading"><span class="spinner"></span> Loading...</div></div>
+      `;
+
+      async function load() {
+        const search = document.getElementById('search').value.trim();
+        const category = document.getElementById('categoryFilter').value;
+        const qs = new URLSearchParams();
+        if (search) qs.set('search', search);
+        if (category) qs.set('category', category);
+        try {
+          const res = await CC.api('/announcements?' + qs.toString());
+          announcements = res.announcements || [];
+          render();
+        } catch (err) {
+          document.getElementById('list').innerHTML = `<div class="alert alert-error">${CC.escapeHtml(err.message)}</div>`;
+        }
+      }
+
+      function render() {
+        const list = document.getElementById('list');
+        if (!announcements.length) {
+          list.innerHTML = '<div class="empty"><div class="emoji">📭</div>No announcements found.</div>';
+          return;
+        }
+        list.innerHTML = announcements.map((a) => {
+          const canEdit = a.user_id === user.id || user.role === 'admin';
+          return `
+            <div class="list-item">
+              <div class="flex items-center justify-between">
+                <div class="item-title">${a.is_pinned ? '<span class="pin-badge">📌 Pinned</span> ' : ''}${CC.escapeHtml(a.title)}</div>
+                <span class="badge badge-blue">${CC.escapeHtml(a.category)}</span>
+              </div>
+              <div class="item-body">${CC.escapeHtml(a.content).slice(0, 300)}${a.content.length > 300 ? '…' : ''}</div>
+              <div class="item-meta">
+                <span>✍️ ${CC.escapeHtml(a.author_name)}</span>
+                <span>🕒 ${CC.formatDate(a.created_at)}</span>
+              </div>
+              ${canEdit ? `<div class="item-actions">
+                <button class="btn btn-ghost btn-sm" data-edit="${a.id}">Edit</button>
+                ${user.role === 'admin' ? `<button class="btn btn-ghost btn-sm" data-pin="${a.id}" data-pinned="${a.is_pinned}">${a.is_pinned ? 'Unpin' : 'Pin'}</button>` : ''}
+                <button class="btn btn-danger btn-sm" data-del="${a.id}">Delete</button>
+              </div>` : ''}
+            </div>`;
+        }).join('');
+
+        list.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => openEditor(Number(b.dataset.edit))));
+        list.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => del(Number(b.dataset.del))));
+        list.querySelectorAll('[data-pin]').forEach((b) => b.addEventListener('click', () => pin(Number(b.dataset.pin), b.dataset.pinned === '1')));
+      }
+
+      function openEditor(id) {
+        editingId = id;
+        const a = announcements.find((x) => x.id === id);
+        const body = `
+          <div class="field"><label>Category</label>
+            <select class="select" id="f_category">
+              <option ${a?.category === 'Academic' ? 'selected' : ''}>Academic</option>
+              <option ${a?.category === 'Examination' ? 'selected' : ''}>Examination</option>
+              <option ${a?.category === 'Events' ? 'selected' : ''}>Events</option>
+              <option ${a?.category === 'Administration' ? 'selected' : ''}>Administration</option>
+              <option ${a?.category === 'General Notices' ? 'selected' : ''}>General Notices</option>
+            </select>
+          </div>
+          <div class="field"><label>Title</label><input class="input" id="f_title" value="${CC.escapeHtml(a?.title || '')}" /></div>
+          <div class="field"><label>Content</label><textarea class="textarea" id="f_content">${CC.escapeHtml(a?.content || '')}</textarea></div>
+          <div class="flex gap-1"><button class="btn btn-primary" id="saveBtn">${id ? 'Update' : 'Create'}</button><button class="btn btn-ghost" id="cancelBtn">Cancel</button></div>
+        `;
+        const modal = CC.showModal(id ? 'Edit Announcement' : 'New Announcement', body);
+        modal.querySelector('#cancelBtn').addEventListener('click', modal.close);
+        modal.querySelector('#saveBtn').addEventListener('click', async () => {
+          const payload = {
+            category: modal.querySelector('#f_category').value,
+            title: modal.querySelector('#f_title').value.trim(),
+            content: modal.querySelector('#f_content').value.trim(),
+          };
+          try {
+            if (id) await CC.api('/announcements/' + id, { method: 'PUT', body: payload });
+            else await CC.api('/announcements', { method: 'POST', body: payload });
+            CC.toast(id ? 'Announcement updated' : 'Announcement created', 'success');
+            modal.close(); load();
+          } catch (err) { CC.toast(err.message, 'error'); }
+        });
+      }
+
+      async function del(id) {
+        if (!confirm('Delete this announcement?')) return;
+        try { await CC.api('/announcements/' + id, { method: 'DELETE' }); CC.toast('Deleted', 'success'); load(); }
+        catch (err) { CC.toast(err.message, 'error'); }
+      }
+      async function pin(id, isPinned) {
+        const a = announcements.find((x) => x.id === id);
+        try { await CC.api('/announcements/' + id, { method: 'PUT', body: { title: a.title, content: a.content, category: a.category, is_pinned: !isPinned } }); load(); }
+        catch (err) { CC.toast(err.message, 'error'); }
+      }
+
+      document.getElementById('search').addEventListener('input', load);
+      document.getElementById('categoryFilter').addEventListener('change', load);
+      if (canCreate) document.getElementById('newBtn').addEventListener('click', () => openEditor(null));
+
+      load();
+    });
+  </script>
+</body>
+</html>

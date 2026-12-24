@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Study Materials — Campus Connect</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div id="shell"></div>
+  <script src="/js/app.js"></script>
+  <script>
+    CC.requireAuth(async (user) => {
+      const content = CC.initShell({ title: 'Study Materials', active: '/resources.html', user });
+      let materials = [];
+      let departments = [];
+
+      content.innerHTML = `
+        <div class="card mb-2">
+          <div class="flex gap-2 items-center flex-wrap">
+            <input class="input" id="search" placeholder="Search materials..." style="flex:1;min-width:200px" />
+            <select class="select" id="deptFilter" style="max-width:180px"><option value="">All departments</option></select>
+            <button class="btn btn-primary" id="uploadBtn">⬆ Upload Material</button>
+          </div>
+        </div>
+        <div id="list"><div class="loading"><span class="spinner"></span> Loading...</div></div>
+      `;
+
+      async function loadDepts() {
+        try {
+          const res = await CC.api('/profile/departments');
+          departments = res.departments || [];
+          document.getElementById('deptFilter').innerHTML = '<option value="">All departments</option>' +
+            departments.map((d) => `<option value="${d.id}">${CC.escapeHtml(d.name)}</option>`).join('');
+        } catch { /* departments optional */ }
+      }
+
+      async function load() {
+        const search = document.getElementById('search').value.trim();
+        const dept = document.getElementById('deptFilter').value;
+        const qs = new URLSearchParams();
+        if (search) qs.set('search', search);
+        if (dept) qs.set('department', dept);
+        try {
+          const res = await CC.api('/materials?' + qs.toString());
+          materials = res.materials || [];
+          render();
+        } catch (err) { document.getElementById('list').innerHTML = `<div class="alert alert-error">${CC.escapeHtml(err.message)}</div>`; }
+      }
+
+      function render() {
+        const list = document.getElementById('list');
+        if (!materials.length) { list.innerHTML = '<div class="empty"><div class="emoji">📚</div>No study materials found.</div>'; return; }
+        list.innerHTML = materials.map((m) => `
+          <div class="list-item">
+            <div class="flex items-center justify-between">
+              <div class="item-title">📄 ${CC.escapeHtml(m.title)}</div>
+              <span class="badge badge-blue">${CC.escapeHtml(m.subject)}</span>
+            </div>
+            <div class="item-meta">
+              <span>🏢 ${CC.escapeHtml(m.department_name || 'General')}</span>
+              <span>👤 ${CC.escapeHtml(m.uploader_name)}</span>
+              <span>🕒 ${CC.formatDate(m.created_at)}</span>
+              <span>💾 ${(m.file_size / 1024).toFixed(1)} KB</span>
+            </div>
+            <div class="item-body">${CC.escapeHtml(m.description || '')}</div>
+            <div class="item-actions">
+              <a class="btn btn-secondary btn-sm" href="/api/materials/${m.id}/download" download>Download</a>
+              ${m.user_id === user.id || user.role === 'admin' ? `<button class="btn btn-danger btn-sm" data-del="${m.id}">Delete</button>` : ''}
+            </div>
+          </div>`).join('');
+        list.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => del(Number(b.dataset.del))));
+      }
+
+      function openUpload() {
+        const body = `
+          <div class="form-grid">
+            <div class="field"><label>Title</label><input class="input" id="f_title" /></div>
+            <div class="field"><label>Subject</label><input class="input" id="f_subject" placeholder="e.g. Web Development" /></div>
+          </div>
+          <div class="field"><label>Department</label>
+            <select class="select" id="f_dept"><option value="">None</option>${departments.map((d) => `<option value="${d.id}">${CC.escapeHtml(d.name)}</option>`).join('')}</select>
+          </div>
+          <div class="field"><label>Description</label><textarea class="textarea" id="f_description"></textarea></div>
+          <div class="field"><label>File</label><input class="input" type="file" id="f_file" /><div class="hint">PDF, images and Office documents. Max 25 MB (server-enforced).</div></div>
+          <div class="flex gap-1"><button class="btn btn-primary" id="saveBtn">Upload</button><button class="btn btn-ghost" id="cancelBtn">Cancel</button></div>
+        `;
+        const modal = CC.showModal('Upload Study Material', body);
+        modal.querySelector('#cancelBtn').addEventListener('click', modal.close);
+        modal.querySelector('#saveBtn').addEventListener('click', async () => {
+          const fileInput = modal.querySelector('#f_file');
+          if (!fileInput.files.length) { CC.toast('Please choose a file.', 'error'); return; }
+          const fd = new FormData();
+          fd.append('file', fileInput.files[0]);
+          fd.append('title', modal.querySelector('#f_title').value.trim());
+          fd.append('subject', modal.querySelector('#f_subject').value.trim());
+          if (modal.querySelector('#f_dept').value) fd.append('department_id', modal.querySelector('#f_dept').value);
+          fd.append('description', modal.querySelector('#f_description').value.trim());
+          const btn = modal.querySelector('#saveBtn'); btn.disabled = true; btn.textContent = 'Uploading...';
+          try {
+            await CC.api('/materials', { method: 'POST', body: fd });
+            CC.toast('Material uploaded', 'success'); modal.close(); load();
+          } catch (err) { CC.toast(err.message, 'error'); btn.disabled = false; btn.textContent = 'Upload'; }
+        });
+      }
+
+      async function del(id) {
+        if (!confirm('Delete this study material?')) return;
+        try { await CC.api('/materials/' + id, { method: 'DELETE' }); CC.toast('Deleted', 'success'); load(); }
+        catch (err) { CC.toast(err.message, 'error'); }
+      }
+
+      document.getElementById('search').addEventListener('input', load);
+      document.getElementById('deptFilter').addEventListener('change', load);
+      document.getElementById('uploadBtn').addEventListener('click', openUpload);
+
+      await loadDepts();
+      load();
+    });
+  </script>
+</body>
+</html>

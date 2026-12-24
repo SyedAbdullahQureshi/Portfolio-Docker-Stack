@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Profile — Campus Connect</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div id="shell"></div>
+  <script src="/js/app.js"></script>
+  <script>
+    CC.requireAuth(async (user) => {
+      const content = CC.initShell({ title: 'Profile', active: '/profile.html', user });
+      let departments = [];
+
+      content.innerHTML = `<div class="loading"><span class="spinner"></span> Loading profile...</div>`;
+
+      try {
+        const [profileRes, deptRes] = await Promise.all([CC.api('/profile'), CC.api('/profile/departments')]);
+        departments = deptRes.departments || [];
+        const p = profileRes.profile || {};
+        const isStudent = user.role === 'student';
+        const isFaculty = user.role === 'faculty';
+
+        content.innerHTML = `
+          <div class="grid grid-2">
+            <div class="card">
+              <h2 style="margin-top:0">Profile Summary</h2>
+              <div class="flex items-center gap-2 mb-2">
+                <span class="avatar" style="width:56px;height:56px;font-size:22px">${CC.escapeHtml(CC.initials(user.full_name))}</span>
+                <div><div style="font-weight:700;font-size:18px">${CC.escapeHtml(user.full_name)}</div><div class="muted">${CC.escapeHtml(user.email)}</div></div>
+              </div>
+              <div class="divider"></div>
+              <p><strong>Role:</strong> <span class="badge badge-blue">${CC.escapeHtml(user.role)}</span></p>
+              ${isStudent ? `<p><strong>Student ID:</strong> ${CC.escapeHtml(p.student_id || '—')}</p>
+                <p><strong>Department:</strong> ${CC.escapeHtml(p.department_name || '—')}</p>
+                <p><strong>Major:</strong> ${CC.escapeHtml(p.major || '—')}</p>
+                <p><strong>Enrolled:</strong> ${CC.escapeHtml(p.enrollment_year || '—')}</p>` : ''}
+              ${isFaculty ? `<p><strong>Faculty ID:</strong> ${CC.escapeHtml(p.faculty_id || '—')}</p>
+                <p><strong>Department:</strong> ${CC.escapeHtml(p.department_name || '—')}</p>
+                <p><strong>Designation:</strong> ${CC.escapeHtml(p.designation || '—')}</p>` : ''}
+              <p><strong>Phone:</strong> ${CC.escapeHtml(p.phone || '—')}</p>
+              ${p.bio ? `<p><strong>Bio:</strong> ${CC.escapeHtml(p.bio)}</p>` : ''}
+              <p class="muted">Member since ${CC.formatDate(user.created_at)}</p>
+            </div>
+
+            <div class="card">
+              <h2 style="margin-top:0">Edit Profile</h2>
+              <form id="profileForm">
+                <div class="field"><label>Full Name</label><input class="input" id="f_name" value="${CC.escapeHtml(user.full_name)}" /></div>
+                <div class="field"><label>Department</label>
+                  <select class="select" id="f_dept"><option value="">None</option>${departments.map((d) => `<option value="${d.id}" ${p.department_id == d.id ? 'selected' : ''}>${CC.escapeHtml(d.name)}</option>`).join('')}</select>
+                </div>
+                ${isStudent ? `
+                  <div class="form-grid">
+                    <div class="field"><label>Student ID</label><input class="input" id="f_student_id" value="${CC.escapeHtml(p.student_id || '')}" /></div>
+                    <div class="field"><label>Enrollment Year</label><input class="input" type="number" id="f_year" value="${p.enrollment_year || ''}" /></div>
+                  </div>
+                  <div class="field"><label>Major</label><input class="input" id="f_major" value="${CC.escapeHtml(p.major || '')}" /></div>` : ''}
+                ${isFaculty ? `
+                  <div class="field"><label>Faculty ID</label><input class="input" id="f_faculty_id" value="${CC.escapeHtml(p.faculty_id || '')}" /></div>
+                  <div class="field"><label>Designation</label><input class="input" id="f_designation" value="${CC.escapeHtml(p.designation || '')}" /></div>` : ''}
+                <div class="field"><label>Phone</label><input class="input" id="f_phone" value="${CC.escapeHtml(p.phone || '')}" /></div>
+                <div class="field"><label>Bio</label><textarea class="textarea" id="f_bio">${CC.escapeHtml(p.bio || '')}</textarea></div>
+                <button type="submit" class="btn btn-primary" id="saveBtn">Save Changes</button>
+              </form>
+            </div>
+          </div>
+        `;
+
+        document.getElementById('profileForm').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const btn = document.getElementById('saveBtn'); btn.disabled = true; btn.textContent = 'Saving...';
+          const body = { full_name: document.getElementById('f_name').value.trim(), department_id: document.getElementById('f_dept').value || null, phone: document.getElementById('f_phone').value.trim(), bio: document.getElementById('f_bio').value.trim() };
+          if (isStudent) { body.student_id = document.getElementById('f_student_id').value.trim(); body.enrollment_year = document.getElementById('f_year').value; body.major = document.getElementById('f_major').value.trim(); }
+          if (isFaculty) { body.faculty_id = document.getElementById('f_faculty_id').value.trim(); body.designation = document.getElementById('f_designation').value.trim(); }
+          try {
+            const res = await CC.api('/profile', { method: 'PUT', body });
+            CC.toast('Profile updated', 'success');
+            user = res.user;
+          } catch (err) { CC.toast(err.message, 'error'); }
+          btn.disabled = false; btn.textContent = 'Save Changes';
+        });
+      } catch (err) {
+        content.innerHTML = `<div class="alert alert-error">Failed to load profile: ${CC.escapeHtml(err.message)}</div>`;
+      }
+    });
+  </script>
+</body>
+</html>

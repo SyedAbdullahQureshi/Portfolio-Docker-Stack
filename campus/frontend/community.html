@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Community — Campus Connect</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div id="shell"></div>
+  <script src="/js/app.js"></script>
+  <script>
+    CC.requireAuth(async (user) => {
+      const content = CC.initShell({ title: 'Community', active: '/community.html', user });
+      let posts = [];
+
+      content.innerHTML = `
+        <div class="card mb-2">
+          <div class="flex gap-2 items-center flex-wrap">
+            <input class="input" id="search" placeholder="Search discussions..." style="flex:1;min-width:200px" />
+            <button class="btn btn-primary" id="newBtn">+ New Discussion</button>
+          </div>
+        </div>
+        <div id="list"><div class="loading"><span class="spinner"></span> Loading...</div></div>
+      `;
+
+      async function load() {
+        const search = document.getElementById('search').value.trim();
+        try {
+          const res = await CC.api('/posts' + (search ? '?search=' + encodeURIComponent(search) : ''));
+          posts = res.posts || [];
+          render();
+        } catch (err) {
+          document.getElementById('list').innerHTML = `<div class="alert alert-error">${CC.escapeHtml(err.message)}</div>`;
+        }
+      }
+
+      function render() {
+        const list = document.getElementById('list');
+        if (!posts.length) { list.innerHTML = '<div class="empty"><div class="emoji">💬</div>No discussions yet. Start one!</div>'; return; }
+        list.innerHTML = posts.map((p) => `
+          <div class="list-item">
+            <div class="item-title">${CC.escapeHtml(p.title)}</div>
+            <div class="item-body">${CC.escapeHtml(p.content).slice(0, 240)}${p.content.length > 240 ? '…' : ''}</div>
+            <div class="item-meta">
+              <span>✍️ ${CC.escapeHtml(p.author_name)}</span>
+              <span>💬 ${p.comment_count} comments</span>
+              <span>👍 ${p.like_count} likes</span>
+              <span>🕒 ${CC.formatRelative(p.created_at)}</span>
+            </div>
+            <div class="item-actions">
+              <button class="btn btn-secondary btn-sm" data-open="${p.id}">Open</button>
+              ${p.user_id === user.id || user.role === 'admin' ? `<button class="btn btn-ghost btn-sm" data-edit="${p.id}">Edit</button>` : ''}
+              ${p.user_id === user.id || user.role === 'admin' ? `<button class="btn btn-danger btn-sm" data-del="${p.id}">Delete</button>` : ''}
+            </div>
+          </div>`).join('');
+
+        list.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => openPost(Number(b.dataset.open))));
+        list.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => openEditor(Number(b.dataset.edit))));
+        list.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => del(Number(b.dataset.del))));
+      }
+
+      async function openPost(id) {
+        try {
+          const res = await CC.api('/posts/' + id);
+          const post = res.post;
+          const comments = res.comments || [];
+          const body = `
+            <div class="item-title">${CC.escapeHtml(post.title)}</div>
+            <div class="item-meta"><span>✍️ ${CC.escapeHtml(post.author_name)}</span><span>🕒 ${CC.formatDate(post.created_at)}</span></div>
+            <div class="item-body" style="margin-top:8px">${CC.escapeHtml(post.content)}</div>
+            <div class="item-actions">
+              <button class="btn btn-secondary btn-sm" id="likeBtn">👍 Like (${post.like_count || 0})</button>
+              <button class="btn btn-ghost btn-sm" id="reportBtn">Report</button>
+            </div>
+            <div class="divider"></div>
+            <h4>Comments</h4>
+            <div id="commentList" style="max-height:260px;overflow-y:auto">
+              ${comments.length ? comments.map((c) => `
+                <div class="list-item" style="margin-bottom:10px">
+                  <div class="item-meta"><strong>${CC.escapeHtml(c.author_name)}</strong> · ${CC.formatRelative(c.created_at)}</div>
+                  <div class="item-body">${CC.escapeHtml(c.content)}</div>
+                  ${(c.user_id === user.id || post.user_id === user.id || user.role === 'admin') ? `<div class="item-actions"><button class="btn btn-ghost btn-sm" data-delcomment="${c.id}">Delete</button></div>` : ''}
+                </div>`).join('') : '<div class="empty" style="padding:16px">No comments yet.</div>'}
+            </div>
+            <div class="chat-compose" style="margin-top:12px">
+              <input class="input" id="commentInput" placeholder="Add a comment..." />
+              <button class="btn btn-primary" id="addComment">Comment</button>
+            </div>
+          `;
+          const modal = CC.showModal('Discussion', body);
+          const refresh = async () => { const r = await CC.api('/posts/' + id); return r; };
+
+          modal.querySelector('#likeBtn').addEventListener('click', async () => {
+            try {
+              const res = await CC.api('/posts/' + id + '/like', { method: 'POST' });
+              CC.toast(res.message, 'success');
+              modal.querySelector('#likeBtn').textContent = '👍 Liked (' + res.like_count + ')';
+            } catch (err) { CC.toast(err.message, 'error'); }
+          });
+          modal.querySelector('#reportBtn').addEventListener('click', async () => {
+            const reason = prompt('Report this post. Describe why it is inappropriate:');
+            if (!reason) return;
+            try { await CC.api('/posts/' + id + '/report', { method: 'POST', body: { reason } }); CC.toast('Reported. Thank you.', 'success'); }
+            catch (err) { CC.toast(err.message, 'error'); }
+          });
+          modal.querySelector('#addComment').addEventListener('click', async () => {
+            const text = modal.querySelector('#commentInput').value.trim();
+            if (!text) return;
+            try {
+              await CC.api('/posts/' + id + '/comments', { method: 'POST', body: { content: text } });
+              CC.toast('Comment added', 'success');
+              const r = await refresh();
+              modal.querySelector('#commentList').innerHTML = (r.comments || []).map((c) => `
+                <div class="list-item" style="margin-bottom:10px">
+                  <div class="item-meta"><strong>${CC.escapeHtml(c.author_name)}</strong> · ${CC.formatRelative(c.created_at)}</div>
+                  <div class="item-body">${CC.escapeHtml(c.content)}</div>
+                  ${(c.user_id === user.id || post.user_id === user.id || user.role === 'admin') ? `<div class="item-actions"><button class="btn btn-ghost btn-sm" data-delcomment="${c.id}">Delete</button></div>` : ''}
+                </div>`).join('') || '<div class="empty" style="padding:16px">No comments yet.</div>';
+              modal.querySelector('#commentInput').value = '';
+              bindCommentDeletes(modal, id, post, refresh);
+            } catch (err) { CC.toast(err.message, 'error'); }
+          });
+          bindCommentDeletes(modal, id, post, refresh);
+        } catch (err) { CC.toast(err.message, 'error'); }
+      }
+
+      function bindCommentDeletes(modal, postId, post, refresh) {
+        modal.querySelectorAll('[data-delcomment]').forEach((b) => b.addEventListener('click', async () => {
+          try {
+            await CC.api('/posts/' + postId + '/comments/' + b.dataset.delcomment, { method: 'DELETE' });
+            CC.toast('Comment deleted', 'success');
+            const r = await refresh();
+            modal.querySelector('#commentList').innerHTML = (r.comments || []).map((c) => `
+              <div class="list-item" style="margin-bottom:10px">
+                <div class="item-meta"><strong>${CC.escapeHtml(c.author_name)}</strong> · ${CC.formatRelative(c.created_at)}</div>
+                <div class="item-body">${CC.escapeHtml(c.content)}</div>
+                ${(c.user_id === user.id || post.user_id === user.id || user.role === 'admin') ? `<div class="item-actions"><button class="btn btn-ghost btn-sm" data-delcomment="${c.id}">Delete</button></div>` : ''}
+              </div>`).join('') || '<div class="empty" style="padding:16px">No comments yet.</div>';
+            bindCommentDeletes(modal, postId, post, refresh);
+          } catch (err) { CC.toast(err.message, 'error'); }
+        }));
+      }
+
+      function openEditor(id) {
+        const p = posts.find((x) => x.id === id);
+        const body = `
+          <div class="field"><label>Title</label><input class="input" id="f_title" value="${CC.escapeHtml(p.title)}" /></div>
+          <div class="field"><label>Content</label><textarea class="textarea" id="f_content">${CC.escapeHtml(p.content)}</textarea></div>
+          <div class="flex gap-1"><button class="btn btn-primary" id="saveBtn">Update</button><button class="btn btn-ghost" id="cancelBtn">Cancel</button></div>
+        `;
+        const modal = CC.showModal('Edit Discussion', body);
+        modal.querySelector('#cancelBtn').addEventListener('click', modal.close);
+        modal.querySelector('#saveBtn').addEventListener('click', async () => {
+          try {
+            await CC.api('/posts/' + id, { method: 'PUT', body: { title: modal.querySelector('#f_title').value.trim(), content: modal.querySelector('#f_content').value.trim() } });
+            CC.toast('Updated', 'success'); modal.close(); load();
+          } catch (err) { CC.toast(err.message, 'error'); }
+        });
+      }
+
+      async function del(id) {
+        if (!confirm('Delete this discussion?')) return;
+        try { await CC.api('/posts/' + id, { method: 'DELETE' }); CC.toast('Deleted', 'success'); load(); }
+        catch (err) { CC.toast(err.message, 'error'); }
+      }
+
+      document.getElementById('search').addEventListener('input', load);
+      document.getElementById('newBtn').addEventListener('click', () => {
+        const body = `
+          <div class="field"><label>Title</label><input class="input" id="f_title" /></div>
+          <div class="field"><label>Content</label><textarea class="textarea" id="f_content"></textarea></div>
+          <div class="flex gap-1"><button class="btn btn-primary" id="saveBtn">Create</button><button class="btn btn-ghost" id="cancelBtn">Cancel</button></div>`;
+        const modal = CC.showModal('New Discussion', body);
+        modal.querySelector('#cancelBtn').addEventListener('click', modal.close);
+        modal.querySelector('#saveBtn').addEventListener('click', async () => {
+          try {
+            await CC.api('/posts', { method: 'POST', body: { title: modal.querySelector('#f_title').value.trim(), content: modal.querySelector('#f_content').value.trim() } });
+            CC.toast('Discussion created', 'success'); modal.close(); load();
+          } catch (err) { CC.toast(err.message, 'error'); }
+        });
+      });
+
+      load();
+    });
+  </script>
+</body>
+</html>

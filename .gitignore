@@ -1,0 +1,14 @@
+.env
+*.log
+__pycache__/
+.env.*
+!.env.example
+*.pem
+*.key
+*.db*
+*.sqlite*
+*.pkl
+node_modules/
+instance/
+uploads/
+*.pyc

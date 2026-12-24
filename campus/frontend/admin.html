@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Panel — Campus Connect</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div id="shell"></div>
+  <script src="/js/app.js"></script>
+  <script>
+    CC.requireAuth(async (user) => {
+      if (user.role !== 'admin') {
+        document.body.innerHTML = '<div class="empty" style="padding:80px"><div class="emoji">🔒</div><h2>Admin access required</h2><a href="/dashboard.html" class="btn btn-primary">Back to Dashboard</a></div>';
+        return;
+      }
+      const content = CC.initShell({ title: 'Admin Panel', active: '/admin.html', user });
+
+      content.innerHTML = `
+        <div class="grid grid-4 mb-2" id="statsGrid"><div class="loading"><span class="spinner"></span></div></div>
+        <div class="grid grid-2 mb-2">
+          <div class="card"><div class="card-header"><h3>Platform Activity</h3></div><div id="activityChart" class="loading"><span class="spinner"></span></div></div>
+          <div class="card"><div class="card-header"><h3>Recent Registrations</h3></div><div id="recentRegs" class="loading"><span class="spinner"></span></div></div>
+        </div>
+
+        <div class="card mb-2">
+          <div class="card-header"><h3>User Management</h3><button class="btn btn-primary btn-sm" id="addUserBtn">+ Add User</button></div>
+          <div style="overflow-x:auto"><table class="table" id="usersTable"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
+        </div>
+
+        <div class="card mb-2">
+          <div class="card-header"><h3>Departments</h3><button class="btn btn-primary btn-sm" id="addDeptBtn">+ Add Department</button></div>
+          <div style="overflow-x:auto"><table class="table" id="deptTable"><thead><tr><th>Name</th><th>Code</th><th>Description</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h3>Reports (Content Moderation)</h3><select class="select" id="reportFilter" style="max-width:200px"><option value="">All statuses</option><option value="pending">Pending</option><option value="resolved">Resolved</option><option value="dismissed">Dismissed</option></select></div>
+          <div id="reportsList"><div class="loading"><span class="spinner"></span></div></div>
+        </div>
+      `;
+
+      async function loadStats() {
+        try {
+          const res = await CC.api('/admin/stats');
+          const s = res.stats;
+          document.getElementById('statsGrid').innerHTML = `
+            <div class="stat"><div class="stat-icon">🎓</div><div class="stat-label">Students</div><div class="stat-value">${s.students}</div></div>
+            <div class="stat"><div class="stat-icon">👨‍🏫</div><div class="stat-label">Faculty</div><div class="stat-value">${s.faculty}</div></div>
+            <div class="stat"><div class="stat-icon">📢</div><div class="stat-label">Announcements</div><div class="stat-value">${s.announcements}</div></div>
+            <div class="stat"><div class="stat-icon">📅</div><div class="stat-label">Events</div><div class="stat-value">${s.events}</div></div>
+            <div class="stat"><div class="stat-icon">💬</div><div class="stat-label">Posts</div><div class="stat-value">${s.posts}</div></div>
+            <div class="stat"><div class="stat-icon">🏛️</div><div class="stat-label">Departments</div><div class="stat-value">${s.departments}</div></div>
+            <div class="stat"><div class="stat-icon">⚠️</div><div class="stat-label">Pending Reports</div><div class="stat-value">${s.pendingReports}</div></div>
+          `;
+          // Activity bar chart (CSS, no external dependency).
+          const activity = res.activity || [];
+          const max = Math.max(1, ...activity.map((a) => a.n));
+          document.getElementById('activityChart').innerHTML = activity.length
+            ? `<div class="flex gap-2" style="align-items:flex-end;height:160px">${activity.map((a) => `
+                <div style="flex:1;text-align:center">
+                  <div style="background:var(--blue-600);border-radius:6px 6px 0 0;height:${(a.n / max) * 140}px;display:flex;align-items:flex-end;justify-content:center;color:#fff;font-size:12px;padding-bottom:4px">${a.n}</div>
+                  <div class="muted" style="font-size:12px;margin-top:6px">${CC.escapeHtml(a.type)}</div>
+                </div>`).join('')}</div>`
+            : '<div class="empty" style="padding:20px">No activity.</div>';
+          // Recent registrations.
+          document.getElementById('recentRegs').innerHTML = res.recentRegistrations.length
+            ? res.recentRegistrations.map((r) => `
+              <div class="list-item" style="margin-bottom:10px"><div class="item-title">${CC.escapeHtml(r.full_name)}</div>
+                <div class="item-meta"><span>${CC.escapeHtml(r.email)}</span><span class="badge badge-blue">${CC.escapeHtml(r.role)}</span><span>🕒 ${CC.formatDate(r.created_at)}</span></div></div>`).join('')
+            : '<div class="empty" style="padding:16px">No registrations.</div>';
+        } catch (err) { CC.toast('Failed to load stats: ' + err.message, 'error'); }
+      }
+
+      async function loadUsers() {
+        try {
+          const res = await CC.api('/admin/users');
+          const tbody = document.querySelector('#usersTable tbody');
+          tbody.innerHTML = res.users.map((u) => `
+            <tr><td>${CC.escapeHtml(u.full_name)}</td><td>${CC.escapeHtml(u.email)}</td>
+            <td><span class="badge badge-blue">${CC.escapeHtml(u.role)}</span></td>
+            <td><span class="badge ${u.status === 'active' ? 'badge-green' : u.status === 'pending' ? 'badge-amber' : 'badge-red'}">${CC.escapeHtml(u.status)}</span></td>
+            <td><select class="select" style="padding:4px 8px;font-size:13px" data-status="${u.id}">
+              <option value="active" ${u.status === 'active' ? 'selected' : ''}>Active</option>
+              <option value="pending" ${u.status === 'pending' ? 'selected' : ''}>Pending</option>
+              <option value="suspended" ${u.status === 'suspended' ? 'selected' : ''}>Suspended</option>
+            </select></td></tr>`).join('');
+          tbody.querySelectorAll('[data-status]').forEach((sel) => sel.addEventListener('change', async () => {
+            try { await CC.api('/admin/users/' + sel.dataset.status + '/status', { method: 'PATCH', body: { status: sel.value } }); CC.toast('User updated', 'success'); }
+            catch (err) { CC.toast(err.message, 'error'); loadUsers(); }
+          }));
+        } catch (err) { CC.toast(err.message, 'error'); }
+      }
+
+      async function loadDepartments() {
+        try {
+          const res = await CC.api('/admin/departments');
+          const tbody = document.querySelector('#deptTable tbody');
+          tbody.innerHTML = res.departments.length
+            ? res.departments.map((d) => `
+              <tr><td>${CC.escapeHtml(d.name)}</td><td>${CC.escapeHtml(d.code)}</td><td class="muted">${CC.escapeHtml(d.description || '')}</td>
+              <td><button class="btn btn-ghost btn-sm" data-editdept="${d.id}">Edit</button> <button class="btn btn-danger btn-sm" data-deldept="${d.id}">Delete</button></td></tr>`).join('')
+            : '<tr><td colspan="4" class="empty">No departments.</td></tr>';
+          tbody.querySelectorAll('[data-editdept]').forEach((b) => b.addEventListener('click', () => editDept(Number(b.dataset.editdept))));
+          tbody.querySelectorAll('[data-deldept]').forEach((b) => b.addEventListener('click', async () => {
+            if (!confirm('Delete this department?')) return;
+            try { await CC.api('/admin/departments/' + b.dataset.deldept, { method: 'DELETE' }); CC.toast('Deleted', 'success'); loadDepartments(); }
+            catch (err) { CC.toast(err.message, 'error'); }
+          }));
+        } catch (err) { CC.toast(err.message, 'error'); }
+      }
+
+      async function editDept(id) {
+        // Load the department before building the form so values are available.
+        let dept = null;
+        try {
+          const res = await CC.api('/admin/departments');
+          dept = (res.departments || []).find((d) => d.id === id);
+        } catch (err) { CC.toast(err.message, 'error'); return; }
+        if (!dept) return;
+        const body = `
+          <div class="form-grid"><div class="field"><label>Name</label><input class="input" id="d_name" value="${CC.escapeHtml(dept.name)}" /></div>
+          <div class="field"><label>Code</label><input class="input" id="d_code" value="${CC.escapeHtml(dept.code)}" /></div></div>
+          <div class="field"><label>Description</label><textarea class="textarea" id="d_desc">${CC.escapeHtml(dept.description || '')}</textarea></div>
+          <div class="flex gap-1"><button class="btn btn-primary" id="saveBtn">Save</button><button class="btn btn-ghost" id="cancelBtn">Cancel</button></div>`;
+        const modal = CC.showModal('Edit Department', body);
+        modal.querySelector('#cancelBtn').addEventListener('click', modal.close);
+        modal.querySelector('#saveBtn').addEventListener('click', async () => {
+          try {
+            await CC.api('/admin/departments/' + id, { method: 'PUT', body: { name: modal.querySelector('#d_name').value.trim(), code: modal.querySelector('#d_code').value.trim(), description: modal.querySelector('#d_desc').value.trim() } });
+            CC.toast('Department updated', 'success'); modal.close(); loadDepartments();
+          } catch (err) { CC.toast(err.message, 'error'); }
+        });
+      }
+
+      async function loadReports() {
+        const status = document.getElementById('reportFilter').value;
+        try {
+          const res = await CC.api('/reports' + (status ? '?status=' + status : ''));
+          const list = document.getElementById('reportsList');
+          const reports = res.reports || [];
+          if (!reports.length) { list.innerHTML = '<div class="empty" style="padding:20px">No reports.</div>'; return; }
+          list.innerHTML = reports.map((r) => `
+            <div class="list-item">
+              <div class="item-title"><span class="badge ${r.status === 'pending' ? 'badge-amber' : r.status === 'resolved' ? 'badge-green' : 'badge-gray'}">${CC.escapeHtml(r.status)}</span> ${CC.escapeHtml(r.reason)}</div>
+              <div class="item-meta"><span>🚩 ${CC.escapeHtml(r.report_type)}</span><span>👤 Reported by ${CC.escapeHtml(r.reporter_name)}</span>${r.reported_user_name ? '<span>🎯 ' + CC.escapeHtml(r.reported_user_name) + '</span>' : ''}<span>🕒 ${CC.formatDate(r.created_at)}</span></div>
+              ${r.status === 'pending' ? `<div class="item-actions"><button class="btn btn-success btn-sm" data-resolve="${r.id}">Resolve</button><button class="btn btn-ghost btn-sm" data-dismiss="${r.id}">Dismiss</button></div>` : ''}
+            </div>`).join('');
+          list.querySelectorAll('[data-resolve]').forEach((b) => b.addEventListener('click', async () => { await updateReport(b.dataset.resolve, 'resolved'); }));
+          list.querySelectorAll('[data-dismiss]').forEach((b) => b.addEventListener('click', async () => { await updateReport(b.dataset.dismiss, 'dismissed'); }));
+        } catch (err) { CC.toast(err.message, 'error'); }
+      }
+      async function updateReport(id, status) {
+        try { await CC.api('/reports/' + id, { method: 'PATCH', body: { status } }); CC.toast('Report updated', 'success'); loadReports(); loadStats(); }
+        catch (err) { CC.toast(err.message, 'error'); }
+      }
+
+      document.getElementById('addUserBtn').addEventListener('click', () => {
+        const body = `
+          <div class="field"><label>Full Name</label><input class="input" id="u_name" /></div>
+          <div class="field"><label>Email</label><input class="input" type="email" id="u_email" /></div>
+          <div class="field"><label>Role</label><select class="select" id="u_role"><option value="student">Student</option><option value="faculty">Faculty</option><option value="admin">Admin</option></select></div>
+          <div class="field"><label>Password</label><input class="input" type="password" id="u_pw" /><div class="hint">At least 8 characters.</div></div>
+          <div class="flex gap-1"><button class="btn btn-primary" id="saveBtn">Create</button><button class="btn btn-ghost" id="cancelBtn">Cancel</button></div>`;
+        const modal = CC.showModal('Add User', body);
+        modal.querySelector('#cancelBtn').addEventListener('click', modal.close);
+        modal.querySelector('#saveBtn').addEventListener('click', async () => {
+          const payload = { full_name: modal.querySelector('#u_name').value.trim(), email: modal.querySelector('#u_email').value.trim(), role: modal.querySelector('#u_role').value, password: modal.querySelector('#u_pw').value };
+          try { await CC.api('/admin/users', { method: 'POST', body: payload }); CC.toast('User created', 'success'); modal.close(); loadUsers(); loadStats(); }
+          catch (err) { CC.toast(err.message, 'error'); }
+        });
+      });
+
+      document.getElementById('addDeptBtn').addEventListener('click', () => {
+        const body = `
+          <div class="form-grid"><div class="field"><label>Name</label><input class="input" id="d_name" /></div>
+          <div class="field"><label>Code</label><input class="input" id="d_code" /></div></div>
+          <div class="field"><label>Description</label><textarea class="textarea" id="d_desc"></textarea></div>
+          <div class="flex gap-1"><button class="btn btn-primary" id="saveBtn">Create</button><button class="btn btn-ghost" id="cancelBtn">Cancel</button></div>`;
+        const modal = CC.showModal('Add Department', body);
+        modal.querySelector('#cancelBtn').addEventListener('click', modal.close);
+        modal.querySelector('#saveBtn').addEventListener('click', async () => {
+          try { await CC.api('/admin/departments', { method: 'POST', body: { name: modal.querySelector('#d_name').value.trim(), code: modal.querySelector('#d_code').value.trim(), description: modal.querySelector('#d_desc').value.trim() } }); CC.toast('Department created', 'success'); modal.close(); loadDepartments(); }
+          catch (err) { CC.toast(err.message, 'error'); }
+        });
+      });
+
+      document.getElementById('reportFilter').addEventListener('change', loadReports);
+
+      loadStats(); loadUsers(); loadDepartments(); loadReports();
+    });
+  </script>
+</body>
+</html>

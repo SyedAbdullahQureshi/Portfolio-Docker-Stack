@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Events — Campus Connect</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div id="shell"></div>
+  <script src="/js/app.js"></script>
+  <script>
+    CC.requireAuth(async (user) => {
+      const canCreate = ['faculty', 'admin'].includes(user.role);
+      const content = CC.initShell({ title: 'Events', active: '/events.html', user });
+      let events = [];
+
+      content.innerHTML = `
+        <div class="card mb-2">
+          <div class="flex gap-2 items-center flex-wrap">
+            <input class="input" id="search" placeholder="Search events..." style="flex:1;min-width:200px" />
+            <select class="select" id="categoryFilter" style="max-width:180px"><option value="">All categories</option></select>
+            <label class="flex items-center gap-1" style="font-size:14px"><input type="checkbox" id="upcomingOnly" /> Upcoming only</label>
+            ${canCreate ? '<button class="btn btn-primary" id="newBtn">+ New Event</button>' : ''}
+          </div>
+        </div>
+        <div id="list"><div class="loading"><span class="spinner"></span> Loading...</div></div>
+      `;
+
+      async function load() {
+        const search = document.getElementById('search').value.trim();
+        const category = document.getElementById('categoryFilter').value;
+        const upcoming = document.getElementById('upcomingOnly').checked;
+        const qs = new URLSearchParams();
+        if (search) qs.set('search', search);
+        if (category) qs.set('category', category);
+        if (upcoming) qs.set('upcoming', 'true');
+        try {
+          const res = await CC.api('/events?' + qs.toString());
+          events = res.events || [];
+          render();
+        } catch (err) { document.getElementById('list').innerHTML = `<div class="alert alert-error">${CC.escapeHtml(err.message)}</div>`; }
+      }
+
+      function render() {
+        const list = document.getElementById('list');
+        if (!events.length) { list.innerHTML = '<div class="empty"><div class="emoji">🗓️</div>No events found.</div>'; return; }
+        list.innerHTML = events.map((ev) => {
+          const full = ev.capacity > 0 && ev.registered_count >= ev.capacity;
+          return `
+            <div class="list-item">
+              <div class="flex items-center justify-between">
+                <div class="item-title">${CC.escapeHtml(ev.title)}</div>
+                <span class="badge badge-green">${CC.escapeHtml(ev.category)}</span>
+              </div>
+              <div class="item-meta">
+                <span>🕒 ${CC.formatDate(ev.event_date)}</span>
+                <span>📍 ${CC.escapeHtml(ev.location || 'TBA')}</span>
+                <span>👥 ${ev.registered_count}/${ev.capacity || '∞'} registered</span>
+                <span>🏢 ${CC.escapeHtml(ev.organizer_name || '')}</span>
+              </div>
+              <div class="item-body">${CC.escapeHtml(ev.description || '')}</div>
+              <div class="item-actions">
+                <button class="btn btn-secondary btn-sm" data-register="${ev.id}">Register</button>
+                <button class="btn btn-ghost btn-sm" data-participants="${ev.id}">Participants</button>
+                ${ev.user_id === user.id || user.role === 'admin' ? `<button class="btn btn-ghost btn-sm" data-edit="${ev.id}">Edit</button><button class="btn btn-danger btn-sm" data-del="${ev.id}">Delete</button>` : ''}
+              </div>
+            </div>`;
+        }).join('');
+
+        list.querySelectorAll('[data-register]').forEach((b) => b.addEventListener('click', () => register(Number(b.dataset.register), b)));
+        list.querySelectorAll('[data-participants]').forEach((b) => b.addEventListener('click', () => showParticipants(Number(b.dataset.participants))));
+        list.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => openEditor(Number(b.dataset.edit))));
+        list.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => del(Number(b.dataset.del))));
+      }
+
+      async function register(id, btn) {
+        try {
+          const res = await CC.api('/events/' + id + '/register', { method: 'POST' });
+          CC.toast(res.message, 'success'); load();
+        } catch (err) { CC.toast(err.message, 'error'); }
+      }
+      async function showParticipants(id) {
+        try {
+          const res = await CC.api('/events/' + id + '/participants');
+          const parts = res.participants || [];
+          const body = parts.length
+            ? `<ul>${parts.map((p) => `<li>${CC.escapeHtml(p.full_name)} <span class="muted">(${p.role}) · ${CC.formatDate(p.created_at)}</span></li>`).join('')}</ul>`
+            : '<div class="empty" style="padding:16px">No registrations yet.</div>';
+          CC.showModal('Participants', body);
+        } catch (err) { CC.toast(err.message, 'error'); }
+      }
+
+      function openEditor(id) {
+        const ev = events.find((x) => x.id === id);
+        const body = `
+          <div class="field"><label>Title</label><input class="input" id="f_title" value="${CC.escapeHtml(ev?.title || '')}" /></div>
+          <div class="form-grid">
+            <div class="field"><label>Category</label><input class="input" id="f_category" value="${CC.escapeHtml(ev?.category || 'General')}" /></div>
+            <div class="field"><label>Location</label><input class="input" id="f_location" value="${CC.escapeHtml(ev?.location || '')}" /></div>
+          </div>
+          <div class="form-grid">
+            <div class="field"><label>Date &amp; Time</label><input class="input" type="datetime-local" id="f_date" value="${ev?.event_date ? toLocalInput(ev.event_date) : ''}" /></div>
+            <div class="field"><label>Capacity</label><input class="input" type="number" id="f_capacity" value="${ev?.capacity || 0}" /></div>
+          </div>
+          <div class="field"><label>Description</label><textarea class="textarea" id="f_description">${CC.escapeHtml(ev?.description || '')}</textarea></div>
+          <div class="flex gap-1"><button class="btn btn-primary" id="saveBtn">${id ? 'Update' : 'Create'}</button><button class="btn btn-ghost" id="cancelBtn">Cancel</button></div>
+        `;
+        const modal = CC.showModal(id ? 'Edit Event' : 'New Event', body);
+        modal.querySelector('#cancelBtn').addEventListener('click', modal.close);
+        modal.querySelector('#saveBtn').addEventListener('click', async () => {
+          const payload = {
+            category: modal.querySelector('#f_category').value.trim(),
+            title: modal.querySelector('#f_title').value.trim(),
+            location: modal.querySelector('#f_location').value.trim(),
+            event_date: modal.querySelector('#f_date').value,
+            capacity: Number(modal.querySelector('#f_capacity').value) || 0,
+            description: modal.querySelector('#f_description').value.trim(),
+          };
+          try {
+            if (id) await CC.api('/events/' + id, { method: 'PUT', body: payload });
+            else await CC.api('/events', { method: 'POST', body: payload });
+            CC.toast(id ? 'Event updated' : 'Event created', 'success'); modal.close(); load();
+          } catch (err) { CC.toast(err.message, 'error'); }
+        });
+      }
+
+      function toLocalInput(dateStr) {
+        const d = new Date(dateStr);
+        if (Number.isNaN(d.getTime())) return '';
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      }
+
+      async function del(id) {
+        if (!confirm('Delete this event?')) return;
+        try { await CC.api('/events/' + id, { method: 'DELETE' }); CC.toast('Event deleted', 'success'); load(); }
+        catch (err) { CC.toast(err.message, 'error'); }
+      }
+
+      document.getElementById('search').addEventListener('input', load);
+      document.getElementById('categoryFilter').addEventListener('change', load);
+      document.getElementById('upcomingOnly').addEventListener('change', load);
+      if (canCreate) document.getElementById('newBtn').addEventListener('click', () => openEditor(null));
+
+      load();
+    });
+  </script>
+</body>
+</html>

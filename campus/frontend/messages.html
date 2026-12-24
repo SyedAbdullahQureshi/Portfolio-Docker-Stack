@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Messages — Campus Connect</title>
+  <link rel="stylesheet" href="/css/style.css" />
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+</head>
+<body>
+  <div id="shell"></div>
+  <script src="/js/app.js"></script>
+  <script>
+    CC.requireAuth(async (user) => {
+      const content = CC.initShell({ title: 'Messages', active: '/messages.html', user });
+      let socket = null;
+      let currentConv = null;
+      let currentPeerId = null;
+      let peersOnline = {};
+
+      content.innerHTML = `
+        <div class="card mb-2">
+          <div class="flex items-center justify-between">
+            <div>
+              <strong>Real-time messaging</strong>
+              <div class="muted" style="font-size:13px" id="socketStatus">Connecting...</div>
+            </div>
+            <button class="btn btn-primary btn-sm" id="newChatBtn">+ New Conversation</button>
+          </div>
+        </div>
+        <div class="chat-layout">
+          <div class="card chat-list" id="convList">
+            <div class="loading"><span class="spinner"></span></div>
+          </div>
+          <div class="card chat-panel" id="chatPanel">
+            <div class="empty" id="chatEmpty"><div class="emoji">✉️</div>Select a conversation to start messaging.</div>
+            <div class="hidden" id="chatMain" style="display:flex;flex-direction:column;flex:1;min-height:0">
+              <div class="card-header" style="margin-bottom:8px">
+                <h3 id="chatPeer">—</h3>
+                <span class="muted" id="chatPeerStatus" style="font-size:13px"></span>
+              </div>
+              <div class="chat-messages" id="chatMessages"></div>
+              <div class="chat-compose">
+                <input class="input" id="msgInput" placeholder="Type a message..." autocomplete="off" />
+                <button class="btn btn-primary" id="sendBtn">Send</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      // --- Socket.IO connection (shares the session cookie) ---
+      if (typeof io === 'undefined') {
+        document.getElementById('socketStatus').textContent = 'Real-time unavailable (CDN not loaded). Using HTTP fallback.';
+      } else {
+        socket = io({ withCredentials: true });
+        socket.on('connect', () => { document.getElementById('socketStatus').textContent = 'Connected · live'; });
+        socket.on('connect_error', () => { document.getElementById('socketStatus').textContent = 'Real-time connection failed. Using HTTP fallback.'; });
+        socket.on('presence:update', ({ userId, online }) => { peersOnline[userId] = online; updatePeerStatus(); });
+        socket.on('chat:message', (msg) => {
+          if (msg.conversation_id === currentConv && msg.sender_id !== user.id) {
+            appendMessage(msg, false);
+            CC.refreshNotifications();
+          }
+        });
+        socket.on('typing', (data) => {
+          if (data.conversationId === currentConv) {
+            const el = document.getElementById('chatPeerStatus');
+            if (data.isTyping) { el.textContent = 'typing...'; } else if (peersOnline[data.userId] !== false) { el.textContent = onlineLabel(data.userId); }
+          }
+        });
+      }
+
+      async function loadConversations() {
+        const list = document.getElementById('convList');
+        try {
+          const res = await CC.api('/messages/conversations');
+          const convs = res.conversations || [];
+          if (!convs.length) { list.innerHTML = '<div class="empty"><div class="emoji">✉️</div>No conversations yet.</div>'; return; }
+          list.innerHTML = convs.map((c) => `
+            <div class="chat-conv ${c.id === currentConv ? 'active' : ''}" data-conv="${c.id}">
+              <div class="item-title">${CC.escapeHtml(c.peer_name)}</div>
+              <div class="meta">${CC.escapeHtml(c.last_message || 'No messages yet')}</div>
+              ${c.unread_count ? `<span class="badge badge-red" style="float:right">${c.unread_count}</span>` : ''}
+            </div>`).join('');
+          list.querySelectorAll('[data-conv]').forEach((el) => el.addEventListener('click', () => openConversation(Number(el.dataset.conv))));
+        } catch (err) { list.innerHTML = `<div class="alert alert-error">${CC.escapeHtml(err.message)}</div>`; }
+      }
+
+      async function openConversation(convId) {
+        currentConv = convId;
+        try {
+          const res = await CC.api('/messages/conversations/' + convId);
+          const peer = res.conversation.peer;
+          currentPeerId = peer.id;
+          document.getElementById('chatEmpty').classList.add('hidden');
+          document.getElementById('chatMain').classList.remove('hidden');
+          document.getElementById('chatPeer').textContent = peer.full_name;
+          updatePeerStatus();
+          const box = document.getElementById('chatMessages');
+          box.innerHTML = (res.messages || []).map((m) => renderMsg(m, m.sender_id === user.id)).join('');
+          box.scrollTop = box.scrollHeight;
+          loadConversations();
+        } catch (err) { CC.toast(err.message, 'error'); }
+      }
+
+      function renderMsg(m, mine) {
+        return `<div class="msg ${mine ? 'mine' : 'theirs'}">${CC.escapeHtml(m.content)}<div class="msg-time">${CC.formatDate(m.created_at)}</div></div>`;
+      }
+      function appendMessage(m, mine) {
+        const box = document.getElementById('chatMessages');
+        box.insertAdjacentHTML('beforeend', renderMsg(m, mine));
+        box.scrollTop = box.scrollHeight;
+      }
+      function onlineLabel(peerId) {
+        return peersOnline[peerId] ? '<span class="online-dot"></span>Online' : 'Offline';
+      }
+      function updatePeerStatus() {
+        if (!currentPeerId) return;
+        document.getElementById('chatPeerStatus').innerHTML = onlineLabel(currentPeerId);
+      }
+
+      async function sendMessage() {
+        const input = document.getElementById('msgInput');
+        const text = input.value.trim();
+        if (!text || !currentConv) return;
+        try {
+          if (socket && socket.connected) {
+            socket.emit('chat:send', { conversationId: currentConv, content: text }, (ack) => {
+              if (ack && ack.error) CC.toast(ack.error, 'error');
+            });
+          } else {
+            const res = await CC.api('/messages/conversations/' + currentConv + '/messages', { method: 'POST', body: { content: text } });
+            appendMessage(res.message, true);
+          }
+          input.value = '';
+          loadConversations();
+        } catch (err) { CC.toast(err.message, 'error'); }
+      }
+
+      document.getElementById('sendBtn').addEventListener('click', sendMessage);
+      document.getElementById('msgInput').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+        if (socket && socket.connected && currentConv) socket.emit('typing', { conversationId: currentConv, isTyping: true });
+      });
+      document.getElementById('msgInput').addEventListener('input', () => {
+        if (socket && socket.connected && currentConv) socket.emit('typing', { conversationId: currentConv, isTyping: true });
+      });
+
+      document.getElementById('newChatBtn').addEventListener('click', async () => {
+        try {
+          const res = await CC.api('/messages/users');
+          const users = res.users || [];
+          if (!users.length) { CC.toast('No other users available.', 'info'); return; }
+          const options = users.map((u) => `<option value="${u.id}">${CC.escapeHtml(u.full_name)} (${u.role})</option>`).join('');
+          const body = `<div class="field"><label>Start a conversation with</label><select class="select" id="peerSelect">${options}</select></div>
+            <div class="flex gap-1"><button class="btn btn-primary" id="startBtn">Start</button><button class="btn btn-ghost" id="cancelBtn">Cancel</button></div>`;
+          const modal = CC.showModal('New Conversation', body);
+          modal.querySelector('#cancelBtn').addEventListener('click', modal.close);
+          modal.querySelector('#startBtn').addEventListener('click', async () => {
+            const peerId = Number(modal.querySelector('#peerSelect').value);
+            try {
+              const res2 = await CC.api('/messages/conversations', { method: 'POST', body: { userId: peerId } });
+              CC.toast('Conversation started', 'success');
+              modal.close();
+              await loadConversations();
+              openConversation(res2.conversation.id);
+            } catch (err) { CC.toast(err.message, 'error'); }
+          });
+        } catch (err) { CC.toast(err.message, 'error'); }
+      });
+
+      loadConversations();
+    });
+  </script>
+</body>
+</html>
