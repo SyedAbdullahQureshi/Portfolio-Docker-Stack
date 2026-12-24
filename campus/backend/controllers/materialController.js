@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { queryOne } from '../config/db.js';
 import path from 'node:path';
 import fs from 'node:fs';
 import { StudyMaterial } from '../models/studyMaterial.js';
@@ -37,7 +39,7 @@ export async function createMaterial(req, res, next) {
     });
     if (errors) {
       // Remove the uploaded file if the metadata is invalid.
-      fs.unlink(req.file.path, () => {});
+      if (req.file.path) fs.unlink(req.file.path, () => {});
       return res.status(422).json({ error: 'Validation failed.', details: errors });
     }
 
@@ -47,7 +49,8 @@ export async function createMaterial(req, res, next) {
       subject,
       title,
       description: cleanLongText(req.body.description, 1000),
-      file_path: req.file.filename,
+      file_path: req.file.filename || randomUUID(),
+      content: req.file.buffer,
       original_name: req.file.originalname,
       mime_type: req.file.mimetype,
       file_size: req.file.size,
@@ -64,6 +67,11 @@ export async function downloadMaterial(req, res, next) {
     const material = await StudyMaterial.findById(req.params.id);
     if (!material) return res.status(404).json({ error: 'Material not found.' });
 
+    if (process.env.DATABASE_URL) {
+      const file = await queryOne('SELECT content FROM material_content WHERE material_id = ?', [material.id]);
+      if (!file) return res.status(410).json({ error: 'File unavailable.' });
+      return res.attachment(material.original_name).type('application/octet-stream').send(file.content);
+    }
     const filePath = path.join(UPLOAD_DIR, material.file_path);
     if (!fs.existsSync(filePath)) {
       return res.status(410).json({ error: 'The file is no longer available on the server.' });
@@ -84,7 +92,7 @@ export async function deleteMaterial(req, res, next) {
     }
     // Remove the file from disk and the row from the DB.
     const filePath = path.join(UPLOAD_DIR, material.file_path);
-    fs.unlink(filePath, () => {});
+    if (!process.env.DATABASE_URL) fs.unlink(filePath, () => {});
     await StudyMaterial.delete(material.id);
     res.json({ message: 'Study material deleted.' });
   } catch (err) {

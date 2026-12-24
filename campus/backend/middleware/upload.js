@@ -33,7 +33,7 @@ const storage = multer.diskStorage({
 });
 
 const upload = multer({
-  storage,
+  storage: process.env.DATABASE_URL ? multer.memoryStorage() : storage,
   limits: { fileSize: maxBytes, files: 1 },
   fileFilter: (req, file, cb) => {
     if (!ALLOWED_MIME.has(file.mimetype)) {

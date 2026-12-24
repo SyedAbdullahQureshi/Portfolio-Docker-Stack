@@ -1,4 +1,5 @@
 import json
+import os
 import time
 import threading
 import urllib.request
@@ -31,12 +32,20 @@ def check(item):
     return dict(name=name, ready=ready, ms=round(1000 * (time.monotonic() - start)))
 
 
+# Probe external storage only while a visitor is viewing status.
+on_demand = bool(os.environ.get("RENDER"))
+last_request = 0.0
+
+
 def watch():
     global state
     events = deque(maxlen=50)
     previous = {}
     with ThreadPoolExecutor(max_workers=3) as workers:
         while True:
+            if on_demand and time.monotonic() - last_request > 15:
+                time.sleep(1)
+                continue
             rows = list(workers.map(check, targets.items()))
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             for row in rows:
@@ -57,6 +66,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path not in ("/", "/status", "/readyz"):
             return self.send_error(404)
+        global last_request
+        last_request = time.monotonic()
         snapshot = state
         body = page if self.path == "/" else snapshot
         data = json.loads(snapshot)

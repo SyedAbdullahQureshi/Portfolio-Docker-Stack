@@ -21,7 +21,12 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from queryguard.input_interceptor import install_interceptor
-from queryguard.logger_reporter import get_recent_threats, log_threat
+cloud_db = bool(os.getenv("DATABASE_URL"))
+if cloud_db:
+    from queryguard import cloud
+    from queryguard.cloud import get_recent_threats, log_threat
+else:
+    from queryguard.logger_reporter import get_recent_threats, log_threat
 from queryguard.ml_detection_engine import MLEngine
 from queryguard.payload_analyzer import PayloadAnalyzer
 from queryguard.threat_classifier import classify_threat
@@ -71,13 +76,18 @@ def init_user_db() -> None:
     conn.commit()
     conn.close()
 
-init_user_db()
+if cloud_db:
+    cloud.initialize()
+else:
+    init_user_db()
 
 def hash_password(password: str) -> str:
     return generate_password_hash(password, method="scrypt")
 
 def get_user(username: str) -> Optional[Dict[str, Any]]:
     """Get user by username."""
+    if cloud_db:
+        return cloud.get_user(username)
     db_path = user_db
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
@@ -91,6 +101,8 @@ def get_user(username: str) -> Optional[Dict[str, Any]]:
 
 def create_user(username: str, email: str, password: str) -> bool:
     """Create a new user."""
+    if cloud_db:
+        return cloud.register(username, email, hash_password(password))
     db_path = user_db
     conn = sqlite3.connect(str(db_path))
     cursor = conn.cursor()
@@ -118,6 +130,8 @@ def verify_user(username: str, password: str) -> bool:
     if len(stored) != 64 or not all(c in "0123456789abcdef" for c in stored):
         return check_password_hash(stored, password)
 
+    if cloud_db:
+        return False
     # Upgrade legacy records only after successful verification.
     if not secrets.compare_digest(stored, hashlib.sha256(password.encode()).hexdigest()):
         return False
@@ -1550,8 +1564,12 @@ def pricing():
 @app.get("/readyz")
 def readiness():
     try:
-        with closing(sqlite3.connect(f"file:{user_db}?mode=ro", uri=True, timeout=2)) as db:
-            db.execute("SELECT 1 FROM users LIMIT 1")
+        if cloud_db:
+            with cloud.connect() as db:
+                db.execute("SELECT 1 FROM guard_users LIMIT 1")
+        else:
+            with closing(sqlite3.connect(f"file:{user_db}?mode=ro", uri=True, timeout=2)) as db:
+                db.execute("SELECT 1 FROM users LIMIT 1")
         if engine.model is None:
             engine.load_model()
         return jsonify(ready=True), 200, {"Cache-Control": "no-store"}

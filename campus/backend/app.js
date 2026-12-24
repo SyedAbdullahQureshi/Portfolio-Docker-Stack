@@ -22,7 +22,8 @@ export function createApp() {
   app.get('/readyz', async (_req, res) => {
     res.set('Cache-Control', 'no-store');
     try {
-      await pool.query({ sql: 'SELECT 1 FROM users LIMIT 1', timeout: 2000 });
+      if (process.env.DATABASE_URL) await pool.query('SELECT 1 FROM users LIMIT 1');
+      else await pool.query({ sql: 'SELECT 1 FROM users LIMIT 1', timeout: 2000 });
       res.json({ ready: true });
     } catch {
       res.status(503).json({ ready: false });

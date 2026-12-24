@@ -32,7 +32,8 @@ function poolConfig() {
   };
 }
 
-export const pool = mysql.createPool(poolConfig());
+const postgres = process.env.DATABASE_URL ? await import('./postgres.js') : null;
+export const pool = postgres ? postgres.pool : mysql.createPool(poolConfig());
 
 /**
  * Execute a parameterized query. All queries in this app go through this helper
@@ -40,6 +41,7 @@ export const pool = mysql.createPool(poolConfig());
  * injection defense (never interpolate user input into SQL strings).
  */
 export async function query(sql, params = []) {
+  if (postgres) return postgres.query(sql, params);
   const [rows] = await pool.execute(sql, params);
   return rows;
 }
@@ -52,6 +54,7 @@ export async function queryOne(sql, params = []) {
 
 /** Run an INSERT/UPDATE and return the affected row count + insertId. */
 export async function execute(sql, params = []) {
+  if (postgres) return postgres.execute(sql, params);
   const [result] = await pool.execute(sql, params);
   return result;
 }
@@ -61,6 +64,20 @@ export async function execute(sql, params = []) {
  * error. Used for multi-step writes that must stay consistent.
  */
 export async function withTransaction(fn) {
+  if (postgres) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await fn(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();

@@ -70,3 +70,19 @@ This local package uses Campus Connect acaa811, QueryGuard 2c2e2eb and
 Firewall Rule Analysis System cb22226. It adds local readiness endpoints,
 container recipes and monitoring. Existing demo databases, model binaries,
 seeds, generated credentials and dependency directories are excluded.
+
+## Render Free with Neon PostgreSQL
+
+Build the repository root with `render/Dockerfile` on branch `deploy/render`.
+Select one Free web service in Singapore, set PORT to 8080 and use
+`/livez` for gateway liveness. Set DATABASE_URL to a dedicated Neon PostgreSQL
+database with verified TLS (sslmode=verify-full). Set SESSION_SECRET and
+QUERYGUARD_SECRET_KEY to independent random secrets of at least 32 bytes.
+Keep these in the provider environment. Render supplies RENDER_EXTERNAL_HOSTNAME.
+
+Startup creates missing tables and waits for all three applications.
+Campus files (4 MB each), sessions, account records and QueryGuard reports
+use PostgreSQL. This initializes an empty database and does not import
+existing MySQL or SQLite records. Check /monitor for service status.
+The first check after idle can take several seconds. Render may sleep after
+15 minutes and both providers enforce free usage limits.

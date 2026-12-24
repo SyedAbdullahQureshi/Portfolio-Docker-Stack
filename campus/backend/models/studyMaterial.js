@@ -42,6 +42,18 @@ export const StudyMaterial = {
 
   async create(data) {
     const { user_id, department_id, subject, title, description, file_path, original_name, mime_type, file_size } = data;
+    if (process.env.DATABASE_URL) {
+      const row = await queryOne(
+        `WITH material AS (
+          INSERT INTO study_materials
+            (user_id,department_id,subject,title,description,file_path,original_name,mime_type,file_size)
+          VALUES (?,?,?,?,?,?,?,?,?) RETURNING id
+        ) INSERT INTO material_content(material_id,content)
+          SELECT id, ? FROM material RETURNING material_id`,
+        [user_id, department_id, subject, title, description, file_path, original_name, mime_type, file_size, data.content]
+      );
+      return row.material_id;
+    }
     const res = await execute(
       `INSERT INTO study_materials
          (user_id, department_id, subject, title, description, file_path, original_name, mime_type, file_size)

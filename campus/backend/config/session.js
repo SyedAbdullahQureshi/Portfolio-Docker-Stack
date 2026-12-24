@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import session from 'express-session';
+import pgSession from 'connect-pg-simple';
 import mysqlSession from 'express-mysql-session';
 import { pool } from './db.js';
 import dotenv from 'dotenv';
@@ -22,8 +23,11 @@ if (process.env.NODE_ENV === 'production' &&
 }
 
 const MySQLStore = mysqlSession(session);
-export const sessionStore = new MySQLStore({ endConnectionOnClose: false }, pool);
-await sessionStore.onReady();
+const PgStore = pgSession(session);
+export const sessionStore = process.env.DATABASE_URL
+  ? new PgStore({ pool, createTableIfMissing: true, pruneSessionInterval: 3600 })
+  : new MySQLStore({ endConnectionOnClose: false }, pool);
+if (!process.env.DATABASE_URL) await sessionStore.onReady();
 
 export const sessionMiddleware = session({
   store: sessionStore,
